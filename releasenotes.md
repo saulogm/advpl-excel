@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Compactação sem WaitRunSrv (AppServer 26.3)
+
+- A função `WaitRunSrv`, descontinuada pela TOTVS, deixou de compilar no AppServer 26.3. A biblioteca não executa mais comandos do sistema operacional: o `Save` compacta com `FZip` e o `Open`/`OpenRead` descompactam com `FUnZip`, sempre por `StartJob`, com `lChangeCase` `.F.` (preserva o case dos nomes) e a lista explícita de arquivos (`::aFiles`). Foram removidos o `zip`/`unzip` do Linux, o 7-Zip do Windows, a função `lTem7Zip` (que gravava e executava um `.bat`) e a leitura da chave `[GENERAL] LOCAL7ZIP`.
+- O `Save` passa a gerar exceção se o `FZip` retornar erro.
+- Testado nos builds 24.3.1 e 26.3.0.4 (Linux) e 26.3.0.4 (Windows): no Linux o `FZip` inclui o `_rels/.rels` e grava os nomes com `/`, e o xlsx abre no Excel e no LibreOffice.
+- Limitação conhecida: em servidor Windows o `FZip` grava os caminhos internos do zip com `\` e o LibreOffice/OpenOffice não abre o xlsx gerado (o Excel abre). Será avaliada uma solução no futuro.
+- Teste `custom.excel.teste.U_tstZipNativo` (`exemplo/custom.excel.zip.teste.tlpp`), log em `\xzip_teste.log`: analisa o zip gerado pelo `FZip` (nomes, barras, case, ordem), o `FUnZip` e um protótipo de zip com `Compress`/`MsCRC32`.
+
 ### Gravação em json e csv (Save2Json, Save2Csv)
 
 - Novos métodos `Save2Json(cLocal, oDados)` e `Save2Csv(cLocal, oDados)` na classe `Xlsx`, e `NewDados()` para configurar (nova classe `custom.excel.Dados`, fonte `src/custom.excel.dados.tlpp`). Funcionam nos tipos `"A"`, `"M"` e `"B"`, antes ou depois do `Save`/`Save2Html`, lendo as células em streaming com o mesmo leitor do html; as fórmulas sem valor são calculadas antes.

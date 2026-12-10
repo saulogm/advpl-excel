@@ -186,5 +186,5 @@ Monte as strings entre parênteses ou em variáveis: em PowerShell a `,` tem pre
 
 - A lib precisa estar compilada no RPO: `custom.excel.tlpp`, `custom.excel.chart.tlpp`, `custom.excel.crypto.tlpp`, `custom.excel.html.tlpp` (Save2Html), `custom.excel.dados.tlpp` (Save2Json/Save2Csv, usa também o `custom.excel.html.tlpp`), os fontes do cálculo de fórmulas `custom.excel.calc*.tlpp`, `custom.excel.formula.tlpp` (fórmula em PT-BR/L1C1) e, para legado, `YEXCEL.prw`.
 - Gráficos no html usam o Chart.js de `cdn.jsdelivr.net`: sem internet no navegador, informe outro caminho com `oHtml:SetChartJs(cUrl)`.
-- Os temporários ficam em `\tmpxls\` no RootPath. A compactação usa FZip. Para compatibilidade com LibreOffice em servidor Windows, é possível instalar o 7-Zip e configurar `[GENERAL] LOCAL7ZIP` no appserver.ini.
+- Os temporários ficam em `\tmpxls\` no RootPath. A compactação usa `FZip`/`FUnZip` nativos (sem 7-Zip nem comandos do sistema operacional). Limitação: em servidor Windows o xlsx gerado não abre no LibreOffice/OpenOffice, porque o `FZip` grava os caminhos internos com `\` (o Excel abre). Em Linux não há essa limitação. A chave `[GENERAL] LOCAL7ZIP` não é mais usada.
 - `Alias2Tab` com `lSx3 = .T.` precisa de ambiente aberto (dicionário SX3 disponível).

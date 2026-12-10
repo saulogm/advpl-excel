@@ -9,9 +9,6 @@
 
 Namespace custom.excel
 
-Static cAr7Zip As Variant	//Caminho do 7zip para compactar o arquivo
-Static cRootPath As Variant
-Static c7Zip := "Z" As Character	//Existe 7Zip
 //CLASSE EXCEL
 /*/{Protheus.doc} Xlsx
 Gerar Excel formato xlsx
@@ -53,7 +50,7 @@ RECURSOS DISPONIVEIS
 @type class
 @see https://github.com/saulogm/advpl-excel
 @obs Office Open XML File Formats, sumario 1533
-@obs para suporte ao libreOffice em servidor windows, instalar o 7Zip e apontar local da instalação no INI do appserver (General/LOCAL7ZIP)
+@obs A compactação usa FZip/FUnZip nativos. Limitação: em servidor Windows o FZip grava os caminhos internos do zip com "\" e o LibreOffice/OpenOffice não abre o xlsx gerado (o Excel abre). No Linux não há essa limitação.
 /*/
 //Dummy Function
 
@@ -395,9 +392,6 @@ METHOD New(cNomeFile As Character, cFileOpen As Character, cTipo As Character) a
 	Local aIndex As Array
 	Local cDriver := "SQLITE_TMP" As Character
 	Local cNomTmp := lower(CriaTrab(,.F.)) As Character
-	If ValType(cAr7Zip)=="U"
-		cAr7Zip := GetPvProfString("GENERAL", "LOCAL7ZIP" , "C:\Program Files\7-Zip\7z.exe" , GetAdv97() )
-	Endif
 	PARAMTYPE 0	VAR cNomeFile	AS CHARACTER		OPTIONAL DEFAULT cNomTmp
 	Default cTipo	:= "A"
 	::cClassName	:= "CUSTOM.EXCEL.XLSX"
@@ -655,55 +649,11 @@ Method Open(cFile As Character, cSenha As Character) Class Xlsx
 			Endif
 			oCrypto:DecryptFile("\tmpxls\"+::cTmpFile+'\'+cNome,cSenha)
 		Endif
-		If ValType(cRootPath)=="U"
-			cRootPath	:= GetSrvProfString( "RootPath", "" )
-			If !File(cRootPath,1)	//Validar o RootPath existe no servidor
-				UserException("Xlsx, erro RootPath:"+cRootPath)
-			EndIf
-		Endif
-		If IsSrvUnix()
-			nRet	:= 0
-			If !WaitRunSrv('unzip -a "'+cRootPath+'/tmpxls/'+::cTmpFile+'/'+cNome+'" -d "'+cRootPath+'/tmpxls/'+::cTmpFile+'/'+::cNomeFile+'/"',.T.,cRootPath+'/tmpxls/'+self:cTmpFile+'/'+self:cNomeFile+'/')
-				nRet	:= -1
-			EndIf
-		Else
-			If c7Zip=="Z"
-				lTem7Zip(self)
-			EndIf
-			If c7Zip=="S"
-				If WaitRunSrv('"'+cAr7Zip+'" x "'+cRootPath+"\tmpxls\"+::cTmpFile+'\'+cNome+'" -o"'+cRootPath+"\tmpxls\"+::cTmpFile+'\'+::cNomeFile+'\" -y',.T.,"C:\")
-					nRet	:= 0
-				Else
-					nRet	:= -1
-				EndIf
-			Else
-				nRet	:= StartJob("FUnZip",GetEnvServer(), .T.,"\tmpxls\"+::cTmpFile+'\'+cNome,"\tmpxls\"+::cTmpFile+'\'+::cNomeFile+'\')
-			EndIf
-		EndIf
-		If nRet<0
+		//FUnZip nativo com lChangeCase .F. (preserva o case dos nomes; extrai o _rels\.rels também no Linux)
+		nRet	:= StartJob("FUnZip",GetEnvServer(),.T.,"\tmpxls\"+::cTmpFile+'\'+cNome,"\tmpxls\"+::cTmpFile+'\'+::cNomeFile+'\',,.F./*lChangeCase*/)
+		If ValType(nRet)!="N" .or. nRet<0
 			UserException("Xlsx, erro ao descompactar arquivo no servidor!")
 		EndIf
-
-		//Problema de não descompactar direto no servidor linux
-		If nRet==0 .and. !File("\tmpxls\"+::cTmpFile+'\'+::cNomeFile+"\_rels\.rels",,.F.)
-			If ValType(cRootPath)=="U"
-				cRootPath	:= GetSrvProfString( "RootPath", "" )
-				If !File(cRootPath,1)	//Validar o RootPath existe no servidor
-					UserException("Xlsx, erro RootPath:"+cRootPath)
-				EndIf
-			Endif
-			If IsSrvUnix()
-				WaitRunSrv('unzip -a "'+cRootPath+'/tmpxls/'+::cTmpFile+'/'+cNome+'" -d "'+cRootPath+'/tmpxls/'+::cTmpFile+'/'+::cNomeFile+'/"',.T.,cRootPath+'/tmpxls/'+self:cTmpFile+'/'+self:cNomeFile+'/')
-			Endif
-			If !File("\tmpxls\"+::cTmpFile+'\'+::cNomeFile+"\_rels\.rels",,.F.)
-				//FWMakeDir(GetTempPath()+"tmpxls\"+::cTmpFile)
-				//CpyS2T("\tmpxls\"+::cTmpFile+'\'+cNome, GetTempPath()+"tmpxls\"+::cTmpFile,,.F.)
-				StartJob("FUnZip",GetEnvServer(),.T.,"\tmpxls\"+::cTmpFile+"\"+cNome,"\tmpxls\"+::cTmpFile+"\"+::cNomeFile)
-				//fErase(GetTempPath()+"tmpxls\"+::cTmpFile+"\"+cNome)
-				//CpyPasta(GetTempPath()+"tmpxls/"+::cTmpFile,"\tmpxls\"+::cTmpFile+'\'+::cNomeFile+'\')
-				//__COPYFILE(GetTempPath()+"tmpxls/"+::cTmpFile+"/_rels/.rels","\tmpxls\"+::cTmpFile+'\'+::cNomeFile+"\_rels\.rels",,,.F.)
-			Endif
-		Endif
 
 		nPos	:= ::new_rels("\tmpxls\"+::cTmpFile+'\'+::cNomeFile+"\_rels\.rels","\_rels\.rels")	//Arquivo não é carregado pela função Directory
 		fErase("\tmpxls\"+::cTmpFile+'\'+::cNomeFile+"\_rels\.rels")
@@ -6816,6 +6766,7 @@ Method Save(cLocal As Character) Class Xlsx
 	Local cQryPlan As Character
 	Local cAliasQry As Character
 	Local oCrypto	as object
+	Local nRetZip As Variant
 	Default cLocal := If(!IsBlind(),GetTempPath(),"\")
 	If ::lBD
 		If ValType(oQryPlan)=="U"
@@ -6849,13 +6800,6 @@ Method Save(cLocal As Character) Class Xlsx
 			::cLocalFile	:= SubStr(::cLocalFile,1,Len(::cLocalFile)-1)
 		Endif
 	Endif
-	If ValType(cRootPath)=="U"
-		cRootPath	:= GetSrvProfString( "RootPath", "" )
-		If !File(cRootPath,1)	//Validar o RootPath existe no servidor
-			UserException("Xlsx, erro RootPath:"+cRootPath)
-		EndIf
-	Endif
-
 	If Empty(::cNomeFile)
 		Return
 	Endif
@@ -7209,18 +7153,12 @@ Method Save(cLocal As Character) Class Xlsx
 		FWMakeDir(cPath,.F.)	//Cria a estrutura de pastas
 	Endif
 
-	If IsSrvUnix()	//Solução para servidor linux zipar arquivos com inicio "."
-		WaitRunSrv('zip -r "'+cRootPath+replace(cArquivo,"\","/")+'" *',.T.,cRootPath+'/tmpxls/'+self:cTmpFile+'/'+self:cNomeFile+'/')
-	Else
-		If c7Zip=="Z"
-			lTem7Zip(self)
-		EndIf
-		If c7Zip=="S"
-			WaitRunSrv('"'+cAr7Zip+'" a -tzip "'+cRootPath+cArquivo+'" "'+cRootPath+'\tmpxls\'+::cTmpFile+'\'+::cNomeFile+'\*"',.T.,"C:\")
-		Else
-			StartJob("FZip",GetEnvServer(),.T.,cArquivo,::aFiles,"\tmpxls\"+::cTmpFile+'\'+::cNomeFile+'\',,.F./*lChangeCase*/)
-		EndIf
-	Endif
+	//FZip nativo com lChangeCase .F. (preserva o case dos nomes) e a lista explícita de arquivos (Directory não lista o _rels\.rels no Linux).
+	//Limitação: em servidor Windows o FZip grava os caminhos internos com "\" e o LibreOffice/OpenOffice não abre o arquivo (o Excel abre).
+	nRetZip	:= StartJob("FZip",GetEnvServer(),.T.,cArquivo,::aFiles,"\tmpxls\"+::cTmpFile+'\'+::cNomeFile+'\',,.F./*lChangeCase*/)
+	If ValType(nRetZip)=="N" .and. nRetZip<0
+		UserException("Xlsx, erro ao compactar o arquivo no servidor: "+cArquivo)
+	EndIf
 
 	If !(::cNomeFile==::cNomeFile2)	//Ajusta Case
 		FRename( cArquivo, cArquivo2, , .F. )
@@ -9285,7 +9223,6 @@ METHOD OpenRead(cFile As Character, nPlanilha As Numeric) Class Xlsx
 	Local cNome As Character
 	Local cExt As Character
 	Local nCont As Numeric
-	Local cCamSrv := "" As Character
 	Local cCamLocal := "" As Character
 	Local cNomeNS := "ns" As Character
 	WarnLogMsg("[Warning] Method deprecated, see https://github.com/saulogm/advpl-excel/wiki/Exemplo-ler-planilha")
@@ -9295,12 +9232,6 @@ METHOD OpenRead(cFile As Character, nPlanilha As Numeric) Class Xlsx
 	If !File(cFile,,.F.)
 		WarnLogMsg("Arquivo nao encontrado!")
 		Return .F.
-	Endif
-	If ValType(cRootPath)=="U"
-		cRootPath	:= GetSrvProfString( "RootPath", "" )
-		If !File(cRootPath,1)	//Validar o RootPath existe no servidor
-			UserException("Xlsx, erro RootPath:"+cRootPath)
-		EndIf
 	Endif
 	If !File("\tmpxls\"+::cTmpFile+"\"+::cNomeFile+"\xl\worksheets\sheet"+cValTochar(nPlanilha)+".xml",,.F.)
 		SplitPath( cFile, @cDrive, @cDir, @cNome, @cExt)
@@ -9313,24 +9244,11 @@ METHOD OpenRead(cFile As Character, nPlanilha As Numeric) Class Xlsx
 		FWMakeDir("\tmpxls\"+::cTmpFile+'\'+::cNomeFile+'\',.F.)
 		If ":" $ UPPER(cFile)
 			CpyT2S(cFile,"\tmpxls\"+::cTmpFile+'\',,.F.)
-			cCamSrv	:= cRootPath+"\tmpxls\"+::cTmpFile+'\'+cNome
 			cCamLocal:= "\tmpxls\"+::cTmpFile+'\'+cNome
 		Else
-			cCamSrv	:= cRootPath+cFile
 			cCamLocal:= cFile
 		Endif
-		If !FindFunction("FZIP")
-			WaitRunSrv('"'+cAr7Zip+'" x -tzip "'+cCamSrv+'" -o"'+cRootPath+'\tmpxls\'+::cTmpFile+'\'+::cNomeFile+'" * -r -y',.T.,"C:\")
-			If !File("\tmpxls\"+::cTmpFile+"\"+::cNomeFile+"\xl\sharedStrings.xml",,.F.)
-				nRet	:= -1
-				WarnLogMsg("Arquivo nao descompactado!")
-				Return .F.
-			Else
-				nRet	:= 0
-			Endif
-		Else
-			nRet	:= StartJob("FUnZip",GetEnvServer(),.T.,cCamLocal,"\tmpxls\"+::cTmpFile+'\'+::cNomeFile+'\',,.F./*lChangeCase*/)
-		Endif
+		nRet	:= StartJob("FUnZip",GetEnvServer(),.T.,cCamLocal,"\tmpxls\"+::cTmpFile+'\'+::cNomeFile+'\',,.F./*lChangeCase*/)
 		If nRet!=0
 			WarnLogMsg(Ferror())
 			WarnLogMsg("Arquivo nao descompactado!")
@@ -11947,25 +11865,6 @@ Static Function tpExpressao(cExpression As Character)
 		cTipo	:= "C"
 	Endif
 Return cTipo
-
-Static Function lTem7Zip(oSelf As Object)
-	If ValType(cRootPath)=="U"
-		cRootPath	:= GetSrvProfString( "RootPath", "" )
-		If !File(cRootPath,1)	//Validar o RootPath existe no servidor
-			UserException("Xlsx, erro RootPath:"+cRootPath)
-		EndIf
-	Endif
-	MemoWrite("\tmpxls\"+oSelf:cTmpFile+"\fileexist.bat",'IF EXIST "'+cAr7Zip+'" ( ECHO 1 >> "'+cRootPath+'\tmpxls\'+oSelf:cTmpFile+'\1.txt" ) ELSE ( ECHO 2 >> "'+cRootPath+'\tmpxls\'+oSelf:cTmpFile+'\2.txt" )')
-	WaitRunSrv(cRootPath+'\tmpxls\'+oSelf:cTmpFile+'\fileexist.bat',.T.,"C:\")
-	If File("\tmpxls\"+oSelf:cTmpFile+"\1.txt")//!FindFunction("FZIP")
-		c7Zip	:= "S"
-		fErase("\tmpxls\"+oSelf:cTmpFile+"\1.txt")
-	Else
-		c7Zip	:= "N"
-		fErase("\tmpxls\"+oSelf:cTmpFile+"\2.txt")
-	Endif
-	fErase("\tmpxls\"+oSelf:cTmpFile+"\fileexist.bat")
-Return
 
 /*/{Protheus.doc} Xlsx::SetCalcFormula
 Define se as fórmulas gravadas sem valor são calculadas ao salvar (Save/Gravar/Save2Html). Padrão .T.

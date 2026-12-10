@@ -70,7 +70,7 @@ Gráficos:
 Pronto para usar a classe YExcel!
 
 Problema conhecido:
-* Para servidor Windows o arquivo gerado pela função FZip não é compatível com LibreOffice. Para contornar, realize a instalação do 7-zip no servidor Windows.
+* Em servidor Windows, o xlsx gerado não abre no LibreOffice/OpenOffice (o Excel abre). A compactação usa a função nativa `FZip`, que no Windows grava os caminhos internos do zip com `\`. Em servidor Linux não há essa limitação. O contorno anterior com 7-Zip (`[GENERAL] LOCAL7ZIP`) foi removido junto com o `WaitRunSrv`, que deixou de compilar no AppServer 26.3.
 
 # Skill para Claude Code
 A pasta [skills/advpl-excel-xlsx](skills/advpl-excel-xlsx) contém uma *skill* para o [Claude Code](https://claude.com/claude-code), que ensina o assistente de IA a gerar, ler e editar planilhas com a classe `custom.excel.Xlsx` (antiga `YExcel`).

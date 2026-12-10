@@ -1,0 +1,544 @@
+#include "tlpp-core.th"
+#include "protheus.ch"
+Namespace custom.excel.teste
+
+#define CRLF_T	Chr(13)+Chr(10)
+#define DIR_T	"\tmpxls\zipteste\"
+
+/*/{Protheus.doc} tstZipNativo
+Analise do FZip/FUnZip do AppServer em uso (substituicao do WaitRunSrv) e prototipo de ZIP proprio
+com Compress/MsCRC32. Monta um xlsx minimo em \tmpxls\zipteste\pkg\, compacta com FZip (direto,
+lChangeCase=.F. e via StartJob) e com o prototipo, inspeciona o diretorio central de cada zip e
+descompacta com FUnZip. Resultado em \xzip_teste.log
+@type function
+@version 1.0
+@author Saulo Gomes Martins
+@since 10/12/2026
+@return numeric, 0
+/*/
+User Function tstZipNativo()
+	Local cLog := "" As Character
+	Local cPkg := DIR_T+"pkg\" As Character
+	Local aFiles As Array
+	Local nRet As Numeric
+	Local oErr As Object
+	cLog	+= "Build: "+GetBuild()+" | SO: "+If(IsSrvUnix(),"Linux","Windows")+" | "+DToS(Date())+" "+Time()+CRLF_T
+	Try
+		aFiles	:= MontaPkg(cPkg)
+		cLog	+= "Arquivos do pacote: "+cValToChar(Len(aFiles))+CRLF_T+CRLF_T
+
+		cLog	+= "=== a) FZip(cZip,aFiles,cBase) ==="+CRLF_T
+		fErase(DIR_T+"fzip_a.xlsx",,.F.)
+		nRet	:= FZip(DIR_T+"fzip_a.xlsx",aFiles,cPkg)
+		cLog	+= "ret="+cValToChar(nRet)+CRLF_T+InspZip(DIR_T+"fzip_a.xlsx")+CRLF_T
+
+		cLog	+= "=== b) FZip(cZip,aFiles,cBase,,.F.) ==="+CRLF_T
+		fErase(DIR_T+"fzip_b.xlsx",,.F.)
+		nRet	:= FZip(DIR_T+"fzip_b.xlsx",aFiles,cPkg,,.F.)
+		cLog	+= "ret="+cValToChar(nRet)+CRLF_T+InspZip(DIR_T+"fzip_b.xlsx")+CRLF_T
+
+		cLog	+= "=== c) StartJob FZip lChangeCase=.F. (como o Save atual) ==="+CRLF_T
+		fErase(DIR_T+"fzip_c.xlsx",,.F.)
+		nRet	:= StartJob("FZip",GetEnvServer(),.T.,DIR_T+"fzip_c.xlsx",aFiles,cPkg,,.F.)
+		cLog	+= "ret="+cValToChar(nRet)+CRLF_T+InspZip(DIR_T+"fzip_c.xlsx")+CRLF_T
+
+		cLog	+= "=== d) FUnZip ==="+CRLF_T
+		cLog	+= TstUnZip(DIR_T+"pasta2.xlsx","unz_excel")
+		cLog	+= TstUnZip(DIR_T+"fzip_b.xlsx","unz_fzipb")
+
+		cLog	+= CRLF_T+"=== e) Prototipo ZIP proprio ==="+CRLF_T
+		cLog	+= TstPrimitivas()
+		fErase(DIR_T+"proprio_deflate.xlsx",,.F.)
+		cLog	+= ZipProprio(DIR_T+"proprio_deflate.xlsx",aFiles,cPkg,.T.)
+		cLog	+= InspZip(DIR_T+"proprio_deflate.xlsx")
+		cLog	+= TstUnZip(DIR_T+"proprio_deflate.xlsx","unz_proprio")
+		cLog	+= LerProprio(DIR_T+"pasta2.xlsx")
+		cLog	+= LerProprio(DIR_T+"proprio_deflate.xlsx")
+
+		cLog	+= CRLF_T+"=== f) Desempenho ==="+CRLF_T
+		cLog	+= TstPerf()
+	Catch oErr
+		cLog	+= "EXCEPTION: "+oErr:Description+CRLF_T+oErr:ErrorStack+CRLF_T
+	EndTry
+	MemoWrite("\xzip_teste.log",cLog)
+	ConOut(cLog)
+	If ValType(aFiles)=="A"
+		FwFreeArray(aFiles)
+	EndIf
+Return 0
+
+/*/{Protheus.doc} MontaPkg
+Grava a estrutura de um xlsx minimo e valido
+@type function
+@author Saulo Gomes Martins
+@since 10/12/2026
+@param cPkg, character, pasta base (com barra no final)
+@return array, caminhos completos dos arquivos, [Content_Types].xml primeiro
+/*/
+Static Function MontaPkg(cPkg As Character) As Array
+	Local aFiles := {} As Array
+	Local cMain := 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"' As Character
+	Local cXml := '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+Chr(13)+Chr(10) As Character
+	FWMakeDir(cPkg+"_rels\",.F.)
+	FWMakeDir(cPkg+"docProps\",.F.)
+	FWMakeDir(cPkg+"xl\_rels\",.F.)
+	FWMakeDir(cPkg+"xl\worksheets\",.F.)
+	Grava(aFiles,cPkg+"[Content_Types].xml",cXml+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'+;
+		'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'+;
+		'<Default Extension="xml" ContentType="application/xml"/>'+;
+		'<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'+;
+		'<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'+;
+		'<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+;
+		'<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'+;
+		'<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'+;
+		'<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>'+;
+		'</Types>')
+	Grava(aFiles,cPkg+"_rels\.rels",cXml+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+;
+		'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'+;
+		'<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>'+;
+		'<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>'+;
+		'</Relationships>')
+	Grava(aFiles,cPkg+"docProps\app.xml",cXml+'<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>advpl-excel</Application></Properties>')
+	Grava(aFiles,cPkg+"docProps\core.xml",cXml+'<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>advpl-excel</dc:creator></cp:coreProperties>')
+	Grava(aFiles,cPkg+"xl\workbook.xml",cXml+'<workbook '+cMain+' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Teste" sheetId="1" r:id="rId1"/></sheets></workbook>')
+	Grava(aFiles,cPkg+"xl\_rels\workbook.xml.rels",cXml+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+;
+		'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'+;
+		'<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'+;
+		'<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>'+;
+		'</Relationships>')
+	Grava(aFiles,cPkg+"xl\worksheets\sheet1.xml",cXml+'<worksheet '+cMain+'><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>123</v></c></row></sheetData></worksheet>')
+	Grava(aFiles,cPkg+"xl\styles.xml",cXml+'<styleSheet '+cMain+'><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>'+;
+		'<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'+;
+		'<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'+;
+		'<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'+;
+		'<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs></styleSheet>')
+	Grava(aFiles,cPkg+"xl\sharedStrings.xml",cXml+'<sst '+cMain+' count="1" uniqueCount="1"><si><t>Ola zip</t></si></sst>')
+Return aFiles
+
+/*/{Protheus.doc} Grava
+Grava um arquivo binario no servidor preservando o case e inclui o caminho na lista
+@type function
+@author Saulo Gomes Martins
+@since 10/12/2026
+@param aFiles, array, lista de arquivos (por referencia)
+@param cArq, character, caminho no servidor
+@param cConteudo, character, conteudo
+/*/
+Static Function Grava(aFiles As Array, cArq As Character, cConteudo As Character)
+	Local nH := FCreate(cArq,,,.F.) As Numeric
+	FWrite(nH,cConteudo)
+	FClose(nH)
+	AADD(aFiles,cArq)
+Return
+
+/*/{Protheus.doc} LerBin
+Le um arquivo inteiro do servidor como binario
+@type function
+@author Saulo Gomes Martins
+@since 10/12/2026
+@param cArq, character, caminho no servidor
+@return character, conteudo ("" se nao abrir)
+/*/
+Static Function LerBin(cArq As Character) As Character
+	Local cBuf := "" As Character
+	Local nH := FOpen(cArq,0,,.F.) As Numeric
+	Local nTam As Numeric
+	If nH>=0
+		nTam	:= FSeek(nH,0,2)
+		FSeek(nH,0,0)
+		FRead(nH,@cBuf,nTam)
+		FClose(nH)
+	EndIf
+Return cBuf
+
+/*/{Protheus.doc} LE
+Numero para bytes little-endian
+@type function
+@author Saulo Gomes Martins
+@since 10/12/2026
+@param nVal, numeric, valor
+@param nBytes, numeric, quantidade de bytes
+@return character, bytes
+/*/
+Static Function LE(nVal As Numeric, nBytes As Numeric) As Character
+	Local cRet := "" As Character
+	Local nCont As Numeric
+	If nVal<0
+		nVal	+= 4294967296
+	EndIf
+	For nCont:=1 to nBytes
+		cRet	+= Chr(Mod(nVal,256))
+		nVal	:= Int(nVal/256)
+	Next
+Return cRet
+
+/*/{Protheus.doc} LEr
+Bytes little-endian para numero
+@type function
+@author Saulo Gomes Martins
+@since 10/12/2026
+@param cBuf, character, buffer
+@param nPos, numeric, posicao inicial (base 1)
+@param nBytes, numeric, quantidade de bytes
+@return numeric, valor
+/*/
+Static Function LEr(cBuf As Character, nPos As Numeric, nBytes As Numeric) As Numeric
+	Local nRet := 0 As Numeric
+	Local nCont As Numeric
+	For nCont:=nBytes to 1 step -1
+		nRet	:= nRet*256+Asc(SubStr(cBuf,nPos+nCont-1,1))
+	Next
+Return nRet
+
+/*/{Protheus.doc} Hex
+Numero para hexadecimal
+@type function
+@author Saulo Gomes Martins
+@since 10/12/2026
+@param nVal, numeric, valor
+@param nDig, numeric, digitos
+@return character, hexadecimal
+/*/
+Static Function Hex(nVal As Numeric, nDig As Numeric) As Character
+	Local cRet := "" As Character
+	Local cDig := "0123456789ABCDEF" As Character
+	Local nCont As Numeric
+	For nCont:=1 to nDig
+		cRet	:= SubStr(cDig,Mod(nVal,16)+1,1)+cRet
+		nVal	:= Int(nVal/16)
+	Next
+Return cRet
+
+/*/{Protheus.doc} InspZip
+Inspeciona o diretorio central de um zip e os local headers
+@type function
+@author Saulo Gomes Martins
+@since 10/12/2026
+@param cZip, character, arquivo zip no servidor
+@return character, relatorio
+/*/
+Static Function InspZip(cZip As Character) As Character
+	Local cLog := "" As Character
+	Local cBuf := LerBin(cZip) As Character
+	Local nEocd As Numeric
+	Local nQtd As Numeric
+	Local nPos As Numeric
+	Local nCont As Numeric
+	Local nNLen As Numeric
+	Local nELen As Numeric
+	Local nCLen As Numeric
+	Local nOff As Numeric
+	Local cNome As Character
+	Local lRels := .F. As Logical
+	Local lBarra := .F. As Logical
+	Local lDir := .F. As Logical
+	Local lCase := .F. As Logical
+	Local cPrimeiro := "" As Character
+	If Empty(cBuf)
+		Return "  arquivo nao existe ou vazio: "+cZip+CRLF_T
+	EndIf
+	nEocd	:= RAt("PK"+Chr(5)+Chr(6),cBuf)
+	If nEocd==0
+		Return "  EOCD nao encontrado ("+cValToChar(Len(cBuf))+" bytes)"+CRLF_T
+	EndIf
+	nQtd	:= LEr(cBuf,nEocd+10,2)
+	nPos	:= LEr(cBuf,nEocd+16,4)+1
+	cLog	+= "  tamanho="+cValToChar(Len(cBuf))+" entradas="+cValToChar(nQtd)+" cdSize="+cValToChar(LEr(cBuf,nEocd+12,4))+" comentario="+cValToChar(LEr(cBuf,nEocd+20,2))+CRLF_T
+	cLog	+= "  nome | madeBy(SO:ver) | need | flags | met | csize/usize | crc | eattr | extra | local(flags,crc,csize,usize,extra)"+CRLF_T
+	For nCont:=1 to nQtd
+		If !(SubStr(cBuf,nPos,4)=="PK"+Chr(1)+Chr(2))
+			cLog	+= "  assinatura central invalida na entrada "+cValToChar(nCont)+CRLF_T
+			Exit
+		EndIf
+		nNLen	:= LEr(cBuf,nPos+28,2)
+		nELen	:= LEr(cBuf,nPos+30,2)
+		nCLen	:= LEr(cBuf,nPos+32,2)
+		nOff	:= LEr(cBuf,nPos+42,4)+1
+		cNome	:= SubStr(cBuf,nPos+46,nNLen)
+		If nCont==1
+			cPrimeiro	:= cNome
+		EndIf
+		lRels	:= lRels .or. cNome=="_rels/.rels"
+		lBarra	:= lBarra .or. "\"$cNome
+		lDir	:= lDir .or. Right(cNome,1)$"/\"
+		lCase	:= lCase .or. cNome=="xl/sharedStrings.xml"
+		cLog	+= "  "+cNome+" | "+cValToChar(Asc(SubStr(cBuf,nPos+5,1)))+":"+cValToChar(Asc(SubStr(cBuf,nPos+4,1)))+;
+			" | "+cValToChar(LEr(cBuf,nPos+6,2))+" | "+Hex(LEr(cBuf,nPos+8,2),4)+" | "+cValToChar(LEr(cBuf,nPos+10,2))+;
+			" | "+cValToChar(LEr(cBuf,nPos+20,4))+"/"+cValToChar(LEr(cBuf,nPos+24,4))+" | "+Hex(LEr(cBuf,nPos+16,4),8)+;
+			" | "+Hex(LEr(cBuf,nPos+38,4),8)+" | "+cValToChar(nELen)
+		If SubStr(cBuf,nOff,4)=="PK"+Chr(3)+Chr(4)
+			cLog	+= " | "+Hex(LEr(cBuf,nOff+6,2),4)+","+Hex(LEr(cBuf,nOff+14,4),8)+","+cValToChar(LEr(cBuf,nOff+18,4))+","+cValToChar(LEr(cBuf,nOff+22,4))+","+cValToChar(LEr(cBuf,nOff+28,2))
+			If !(SubStr(cBuf,nOff+30,LEr(cBuf,nOff+26,2))==cNome)
+				cLog	+= " NOME LOCAL DIFERENTE: "+SubStr(cBuf,nOff+30,LEr(cBuf,nOff+26,2))
+			EndIf
+		Else
+			cLog	+= " | LOCAL HEADER INVALIDO"
+		EndIf
+		cLog	+= CRLF_T
+		nPos	+= 46+nNLen+nELen+nCLen
+	Next
+	cLog	+= "  CHECK _rels/.rels presente: "+If(lRels,"OK","FALHA")+CRLF_T
+	cLog	+= "  CHECK case preservado (xl/sharedStrings.xml): "+If(lCase,"OK","FALHA")+CRLF_T
+	cLog	+= "  CHECK sem barra invertida: "+If(!lBarra,"OK","FALHA")+CRLF_T
+	cLog	+= "  CHECK sem entrada de diretorio: "+If(!lDir,"OK","AVISO")+CRLF_T
+	cLog	+= "  CHECK primeiro=[Content_Types].xml: "+If(cPrimeiro=="[Content_Types].xml","OK","AVISO ("+cPrimeiro+")")+CRLF_T
+Return cLog
+
+/*/{Protheus.doc} TstUnZip
+Descompacta com FUnZip (lChangeCase=.F.) e confere arquivos chave
+@type function
+@author Saulo Gomes Martins
+@since 10/12/2026
+@param cZip, character, zip no servidor
+@param cDest, character, subpasta de destino em DIR_T
+@return character, relatorio
+/*/
+Static Function TstUnZip(cZip As Character, cDest As Character) As Character
+	Local cLog := "" As Character
+	Local cDir := DIR_T+cDest+"\" As Character
+	Local nRet As Numeric
+	Local aDir As Array
+	Local nCont As Numeric
+	Local cNomes := "" As Character
+	FWMakeDir(cDir,.F.)
+	nRet	:= FUnZip(cZip,cDir,,.F.)
+	cLog	+= "  FUnZip "+cZip+" ret="+cValToChar(nRet)+CRLF_T
+	cLog	+= "    _rels\.rels: "+If(File(cDir+"_rels\.rels",,.F.),"OK","FALHA")+CRLF_T
+	cLog	+= "    [Content_Types].xml: "+If(File(cDir+"[Content_Types].xml",,.F.),"OK","FALHA")+CRLF_T
+	cLog	+= "    xl\workbook.xml: "+If(File(cDir+"xl\workbook.xml",,.F.),"OK","FALHA")+CRLF_T
+	cLog	+= "    xl\sharedStrings.xml (case exato): "+If(File(cDir+"xl\sharedStrings.xml",,.F.),"OK","FALHA")+CRLF_T
+	aDir	:= Directory(cDir+"xl\*","HSD",,.F.)
+	For nCont:=1 to Len(aDir)
+		cNomes	+= aDir[nCont][1]+" "
+	Next
+	cLog	+= "    Directory xl\: "+cNomes+CRLF_T
+	FwFreeArray(aDir)
+	aDir	:= Directory(cDir+"_rels\*","HSD",,.F.)
+	cNomes	:= ""
+	For nCont:=1 to Len(aDir)
+		cNomes	+= aDir[nCont][1]+" "
+	Next
+	cLog	+= "    Directory _rels\ (HSD): "+cNomes+CRLF_T
+	FwFreeArray(aDir)
+Return cLog
+
+/*/{Protheus.doc} Adler32
+Adler-32 em AdvPL puro
+@type function
+@author Saulo Gomes Martins
+@since 10/12/2026
+@param cBuf, character, dados
+@return numeric, adler-32
+/*/
+Static Function Adler32(cBuf As Character) As Numeric
+	Local nA := 1 As Numeric
+	Local nB := 0 As Numeric
+	Local nCont As Numeric
+	Local nTam := Len(cBuf) As Numeric
+	For nCont:=1 to nTam
+		nA	:= Mod(nA+Asc(SubStr(cBuf,nCont,1)),65521)
+		nB	:= Mod(nB+nA,65521)
+	Next
+Return nB*65536+nA
+
+/*/{Protheus.doc} BE4
+Numero para 4 bytes big-endian
+@type function
+@author Saulo Gomes Martins
+@since 10/12/2026
+@param nVal, numeric, valor
+@return character, bytes
+/*/
+Static Function BE4(nVal As Numeric) As Character
+	Local cLe := LE(nVal,4) As Character
+Return SubStr(cLe,4,1)+SubStr(cLe,3,1)+SubStr(cLe,2,1)+SubStr(cLe,1,1)
+
+/*/{Protheus.doc} TstPrimitivas
+Testa MsCRC32 (CRC-32 padrao do ZIP?), Compress (formato zlib?) e UnCompress com deflate puro
+@type function
+@author Saulo Gomes Martins
+@since 10/12/2026
+@return character, relatorio
+/*/
+Static Function TstPrimitivas() As Character
+	Local cLog := "" As Character
+	Local nCrc As Numeric
+	Local cIn := Replicate("<row r='1'><c><v>"+Chr(0)+"abc</v></c></row>",200)+"fim" As Character
+	Local cOut := "" As Character
+	Local nOut := 0 As Numeric
+	Local lOk As Logical
+	Local cRaw As Character
+	Local cDec := "" As Character
+	Local nDec As Numeric
+	nCrc	:= MsCRC32("123456789")
+	cLog	+= "  MsCRC32('123456789')="+cValToChar(nCrc)+" hex="+Hex(If(nCrc<0,nCrc+4294967296,nCrc),8)+" (padrao ZIP=CBF43926): "+If(Hex(If(nCrc<0,nCrc+4294967296,nCrc),8)=="CBF43926","OK","DIFERENTE")+CRLF_T
+	cLog	+= "  MsCRC32Str('123456789')="+MsCRC32Str("123456789")+CRLF_T
+	lOk		:= Compress(@cOut,@nOut,cIn,Len(cIn))
+	cLog	+= "  Compress ret="+cValToChar(lOk)+" in="+cValToChar(Len(cIn))+" nOut="+cValToChar(nOut)+" len(cOut)="+cValToChar(Len(cOut))+;
+		" cab="+Hex(Asc(SubStr(cOut,1,1)),2)+Hex(Asc(SubStr(cOut,2,1)),2)+" fim="+Hex(LEr(cOut,nOut-3,4),8)+" adler(AdvPL)="+Hex(Adler32(cIn),8)+CRLF_T
+	cRaw	:= SubStr(cOut,3,nOut-6)
+	nDec	:= Len(cIn)
+	lOk		:= UnCompress(@cDec,@nDec,Chr(120)+Chr(156)+cRaw+BE4(Adler32(cIn)),Len(cRaw)+6)
+	cLog	+= "  UnCompress zlib(adler correto) ret="+cValToChar(lOk)+" nDec="+cValToChar(nDec)+" igual="+cValToChar(Left(cDec,nDec)==cIn)+CRLF_T
+	cDec	:= ""
+	nDec	:= Len(cIn)
+	lOk		:= UnCompress(@cDec,@nDec,Chr(120)+Chr(156)+cRaw+Replicate(Chr(0),4),Len(cRaw)+6)
+	cLog	+= "  UnCompress zlib(adler zerado) ret="+cValToChar(lOk)+" nDec="+cValToChar(nDec)+" igual="+cValToChar(Left(cDec,nDec)==cIn)+CRLF_T
+	cDec	:= ""
+	nDec	:= Len(cIn)
+	lOk		:= UnCompress(@cDec,@nDec,Chr(120)+Chr(156)+cRaw,Len(cRaw)+2)
+	cLog	+= "  UnCompress zlib(sem adler) ret="+cValToChar(lOk)+" nDec="+cValToChar(nDec)+" igual="+cValToChar(Left(cDec,nDec)==cIn)+CRLF_T
+Return cLog
+
+/*/{Protheus.doc} ZipProprio
+Prototipo de escrita ZIP: deflate via Compress (sem cabecalho zlib), CRC via MsCRC32, nomes com "/"
+@type function
+@author Saulo Gomes Martins
+@since 10/12/2026
+@param cZip, character, zip de destino no servidor
+@param aFiles, array, arquivos (caminho completo)
+@param cBase, character, pasta base removida do nome
+@param lDeflate, logical, comprimir (.T.) ou store (.F.)
+@return character, relatorio
+/*/
+Static Function ZipProprio(cZip As Character, aFiles As Array, cBase As Character, lDeflate As Logical) As Character
+	Local nH := FCreate(cZip,,,.F.) As Numeric
+	Local cCentral := "" As Character
+	Local nOff := 0 As Numeric
+	Local nCont As Numeric
+	Local cNome As Character
+	Local cDados As Character
+	Local cComp As Character
+	Local cOut As Character
+	Local nOut As Numeric
+	Local nCrc As Numeric
+	Local nMet As Numeric
+	Local cLocal As Character
+	Local cDosT := LE(0,2) As Character
+	Local cDosD := LE((2026-1980)*512+12*32+10,2) As Character
+	Local nIni := Seconds() As Numeric
+	For nCont:=1 to Len(aFiles)
+		cNome	:= StrTran(SubStr(aFiles[nCont],Len(cBase)+1),"\","/")
+		cDados	:= LerBin(aFiles[nCont])
+		nCrc	:= MsCRC32(cDados)
+		nMet	:= 0
+		cComp	:= cDados
+		If lDeflate
+			cOut	:= ""
+			nOut	:= 0
+			If Compress(@cOut,@nOut,cDados,Len(cDados)) .and. nOut>6
+				cComp	:= SubStr(cOut,3,nOut-6)
+				nMet	:= 8
+			EndIf
+		EndIf
+		cLocal	:= "PK"+Chr(3)+Chr(4)+LE(20,2)+LE(0,2)+LE(nMet,2)+cDosT+cDosD+LE(nCrc,4)+LE(Len(cComp),4)+LE(Len(cDados),4)+LE(Len(cNome),2)+LE(0,2)+cNome
+		FWrite(nH,cLocal)
+		FWrite(nH,cComp)
+		cCentral	+= "PK"+Chr(1)+Chr(2)+LE(20,2)+LE(20,2)+LE(0,2)+LE(nMet,2)+cDosT+cDosD+LE(nCrc,4)+LE(Len(cComp),4)+LE(Len(cDados),4)+;
+			LE(Len(cNome),2)+LE(0,2)+LE(0,2)+LE(0,2)+LE(0,2)+LE(0,4)+LE(nOff,4)+cNome
+		nOff	+= Len(cLocal)+Len(cComp)
+	Next
+	FWrite(nH,cCentral)
+	FWrite(nH,"PK"+Chr(5)+Chr(6)+LE(0,2)+LE(0,2)+LE(Len(aFiles),2)+LE(Len(aFiles),2)+LE(Len(cCentral),4)+LE(nOff,4)+LE(0,2))
+	FClose(nH)
+Return "  ZipProprio "+cZip+" gravado em "+cValToChar(Seconds()-nIni)+"s"+CRLF_T
+
+/*/{Protheus.doc} LerProprio
+Prototipo de leitura ZIP: percorre o diretorio central e descompacta cada entrada com UnCompress
+@type function
+@author Saulo Gomes Martins
+@since 10/12/2026
+@param cZip, character, zip no servidor
+@return character, relatorio
+/*/
+Static Function LerProprio(cZip As Character) As Character
+	Local cLog := "" As Character
+	Local cBuf := LerBin(cZip) As Character
+	Local nEocd := RAt("PK"+Chr(5)+Chr(6),cBuf) As Numeric
+	Local nQtd As Numeric
+	Local nPos As Numeric
+	Local nCont As Numeric
+	Local nOff As Numeric
+	Local nMet As Numeric
+	Local nCSize As Numeric
+	Local nUSize As Numeric
+	Local nCrc As Numeric
+	Local cNome As Character
+	Local cComp As Character
+	Local cDec As Character
+	Local nDec As Numeric
+	Local nOk := 0 As Numeric
+	Local nErr := 0 As Numeric
+	Local nIni := Seconds() As Numeric
+	If nEocd==0
+		Return "  LerProprio "+cZip+": EOCD nao encontrado"+CRLF_T
+	EndIf
+	nQtd	:= LEr(cBuf,nEocd+10,2)
+	nPos	:= LEr(cBuf,nEocd+16,4)+1
+	For nCont:=1 to nQtd
+		nMet	:= LEr(cBuf,nPos+10,2)
+		nCrc	:= LEr(cBuf,nPos+16,4)
+		nCSize	:= LEr(cBuf,nPos+20,4)
+		nUSize	:= LEr(cBuf,nPos+24,4)
+		cNome	:= SubStr(cBuf,nPos+46,LEr(cBuf,nPos+28,2))
+		nOff	:= LEr(cBuf,nPos+42,4)+1
+		cComp	:= SubStr(cBuf,nOff+30+LEr(cBuf,nOff+26,2)+LEr(cBuf,nOff+28,2),nCSize)
+		cDec	:= ""
+		nDec	:= nUSize
+		If nMet==8
+			UnCompress(@cDec,@nDec,Chr(120)+Chr(156)+cComp+Replicate(Chr(0),4),nCSize+6)
+			cDec	:= Left(cDec,nDec)
+		Else
+			cDec	:= cComp
+		EndIf
+		If Len(cDec)==nUSize .and. LEr(LE(MsCRC32(cDec),4),1,4)==nCrc
+			nOk++
+		Else
+			nErr++
+			cLog	+= "    ERRO "+cNome+" met="+cValToChar(nMet)+" usize="+cValToChar(nUSize)+" dec="+cValToChar(Len(cDec))+CRLF_T
+		EndIf
+		nPos	+= 46+LEr(cBuf,nPos+28,2)+LEr(cBuf,nPos+30,2)+LEr(cBuf,nPos+32,2)
+	Next
+Return "  LerProprio "+cZip+": ok="+cValToChar(nOk)+" erro="+cValToChar(nErr)+" em "+cValToChar(Seconds()-nIni)+"s"+CRLF_T+cLog
+
+/*/{Protheus.doc} TstPerf
+Mede Compress, MsCRC32 e Adler32 (AdvPL) em buffers grandes
+@type function
+@author Saulo Gomes Martins
+@since 10/12/2026
+@return character, relatorio
+/*/
+Static Function TstPerf() As Character
+	Local cLog := "" As Character
+	Local aTam := {10,100,300} As Array
+	Local cRow := '<row r="1"><c r="A1" t="s"><v>123</v></c><c r="B1"><v>45.67</v></c><c r="C1" s="2"><v>46000</v></c></row>' As Character
+	Local cBuf As Character
+	Local cOut As Character
+	Local nOut As Numeric
+	Local nIni As Numeric
+	Local nCont As Numeric
+	Local lOk As Logical
+	Local oErr As Object
+	For nCont:=1 to Len(aTam)
+		Try
+			cBuf	:= Replicate(cRow,Int(aTam[nCont]*1024*1024/Len(cRow)))
+			nIni	:= Seconds()
+			MsCRC32(cBuf)
+			cLog	+= "  "+cValToChar(aTam[nCont])+"MB: MsCRC32 "+cValToChar(Seconds()-nIni)+"s"
+			cOut	:= ""
+			nOut	:= 0
+			nIni	:= Seconds()
+			lOk		:= Compress(@cOut,@nOut,cBuf,Len(cBuf))
+			cLog	+= " | Compress ret="+cValToChar(lOk)+" "+cValToChar(Seconds()-nIni)+"s -> "+cValToChar(nOut)+" bytes"+CRLF_T
+		Catch oErr
+			cLog	+= "  "+cValToChar(aTam[nCont])+"MB: EXCEPTION "+oErr:Description+CRLF_T
+		EndTry
+		cBuf	:= ""
+		cOut	:= ""
+	Next
+	cBuf	:= Replicate(cRow,Int(1024*1024/Len(cRow)))
+	nIni	:= Seconds()
+	Adler32(cBuf)
+	cLog	+= "  1MB: Adler32 AdvPL "+cValToChar(Seconds()-nIni)+"s"+CRLF_T
+	FwFreeArray(aTam)
+Return cLog
